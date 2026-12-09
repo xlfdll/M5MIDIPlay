@@ -125,7 +125,7 @@ void Ui::begin(PlaybackEngine& engine, Settings& settings, bool sdOk, const Boot
 
     // A bank file chosen earlier lives on the SD card: load it now.
     if (settings.bankPath[0] && !safeMode) applyBankSelection();
-    showMessage(String(kAppName) + " v" + M5MP_VERSION + "  " + kCopyright, 3000);
+    showMessage(String(kAppName) + " v" + M5MP_VERSION + "\n" + kCopyright, 3000);
     if (!sdOk_) showMessage("No SD card", 4000);
     if (boot.crashed) {
         String msg = String(safeMode ? "Safe mode. " : "") + "Reset: " + boot.reason + " in " + stageName(boot.stage);
@@ -579,7 +579,7 @@ void Ui::changeSetting(int item, int delta) {
         screen_ = Screen::Benchmark;
         return;
     case SetAbout:
-        showMessage(String(kAppName) + " v" + M5MP_VERSION + "  " + kCopyright, 5000);
+        showMessage(String(kAppName) + " v" + M5MP_VERSION + "\n" + kCopyright, 5000);
         return;
     default: return;
     }
@@ -686,14 +686,14 @@ void Ui::draw() {
 
     if (messageUntil_ && millis() < messageUntil_) {
         const int w = (int)canvas_.width(), h = (int)canvas_.height();
-        // Word-wrap the message into as many lines as it needs.
+        // Word-wrap the message into as many lines as it needs; '\n' starts a new line.
         std::vector<String> lines;
         String line, word;
         const int maxW = w - 20;
         const String text = message_ + " ";
         for (size_t i = 0; i < text.length(); ++i) {
             const char c = text[i];
-            if (c != ' ') {
+            if (c != ' ' && c != '\n') {
                 word += c;
                 continue;
             }
@@ -705,6 +705,10 @@ void Ui::draw() {
                 line = candidate;
             }
             word = "";
+            if (c == '\n') {
+                lines.push_back(line);
+                line = "";
+            }
         }
         if (line.length()) lines.push_back(line);
         const int bh = (int)lines.size() * rowH_ + 6;
