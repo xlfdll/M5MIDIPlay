@@ -44,6 +44,9 @@ constexpr uint32_t kDir = 0xF0D080u;
 constexpr uint32_t kMaxFileSize = 4 * 1024 * 1024;
 constexpr size_t kMaxEntries = 1000;
 constexpr uint32_t kFrameMs = 66;
+#if defined(M5MP_BOARD_FIRE)
+constexpr uint32_t kFullRedrawMs = 1000;
+#endif
 
 bool isMidiName(const char* name) {
     const char* dot = strrchr(name, '.');
@@ -108,7 +111,9 @@ void Ui::begin(PlaybackEngine& engine, Settings& settings, bool sdOk, const Boot
     font_ = &fonts::efontJA_12;
     bigFont_ = &fonts::Font2;
 #else
-    canvas_.setColorDepth(16);
+    // 8-bit like the Cardputer: half the PSRAM traffic of a full redraw (75 KB instead of
+    // 150 KB), which the synth competes with for the shared PSRAM cache.
+    canvas_.setColorDepth(8);
     canvas_.setPsram(true);
     font_ = &fonts::efontJA_16;
     bigFont_ = &fonts::Font4;
@@ -157,12 +162,40 @@ void Ui::loop() {
         saveAt_ = 0;
         settings_->save();
     }
-    const bool animated = screen_ == Screen::Player || screen_ == Screen::Benchmark || (messageUntil_ && now < messageUntil_ + kFrameMs);
+    const bool messageShown = messageUntil_ && now < messageUntil_ + kFrameMs;
+    const bool animated = screen_ == Screen::Player || screen_ == Screen::Benchmark || messageShown;
+#if defined(M5MP_BOARD_FIRE)
+    (void)animated;
+    // Redrawing the whole screen goes through the PSRAM canvas, which slows the synth: only
+    // when something changed, once a second on the player screen (time, progress, CPU), and
+    // every frame only on the benchmark screen (nothing plays then). The player's meters are
+    // drawn straight to the display in between.
+    const bool messageGone = messageOnScreen_ && now >= messageUntil_;
+    const bool frameDue = now - lastDraw_ >= kFrameMs;
+    bool full = dirty_ || messageGone || (screen_ == Screen::Benchmark && frameDue);
+    bool meters = false;
+    if (!full && screen_ == Screen::Player && frameDue) {
+        if (now - lastFullDraw_ >= kFullRedrawMs)
+            full = true;
+        else
+            meters = meterLayoutValid_ && (!messageOnScreen_ || messageTop_ > meterY_ + meterH_);
+    }
+    if (full) {
+        draw();
+        lastFullDraw_ = now;
+        lastDraw_ = now;
+        dirty_ = false;
+    } else if (meters) {
+        drawMetersDirect();
+        lastDraw_ = now;
+    }
+#else
     if (dirty_ || (animated && now - lastDraw_ >= kFrameMs)) {
         draw();
         lastDraw_ = now;
         dirty_ = false;
     }
+#endif
 }
 
 void Ui::showMessage(const String& msg, uint32_t ms) {
@@ -673,6 +706,9 @@ void Ui::handle(Action a) {
 // ---------------------------------------------------------------------------------------
 
 void Ui::draw() {
+#if defined(M5MP_BOARD_FIRE)
+    meterLayoutValid_ = false;  // drawPlayer() sets it again
+#endif
     canvas_.fillScreen(kBg);
     canvas_.setFont(font_);
     canvas_.setTextDatum(textdatum_t::top_left);
@@ -716,8 +752,15 @@ void Ui::draw() {
         canvas_.drawRoundRect(4, h - bh - 4, w - 8, bh, 4, kAccent);
         canvas_.setTextColor(kFg);
         for (size_t i = 0; i < lines.size(); ++i) canvas_.drawString(lines[i], 10, h - bh - 1 + (int)i * rowH_);
+#if defined(M5MP_BOARD_FIRE)
+        messageOnScreen_ = true;
+        messageTop_ = h - bh - 4;
+#endif
     } else {
         messageUntil_ = 0;
+#if defined(M5MP_BOARD_FIRE)
+        messageOnScreen_ = false;
+#endif
     }
     canvas_.pushSprite(&M5.Display, 0, 0);
 }
@@ -774,8 +817,57 @@ void Ui::drawFooter(const char* text) {
     canvas_.drawString(line, 3, (int)canvas_.height() - rowH_);
 }
 
+// Channel meters: take the peaks the sequencer recorded, then let them fall.
+void Ui::stepMeters(bool playing) {
+    volatile uint8_t* act = const_cast<volatile uint8_t*>(engine_->activity());
+    for (int ch = 0; ch < 16; ++ch) {
+        const uint8_t v = act[ch];
+        if (v) {
+            act[ch] = 0;
+            if (v / 127.0f > meter_[ch]) meter_[ch] = v / 127.0f;
+        }
+        if (playing) meter_[ch] *= 0.85f;
+    }
+}
+
+#if defined(M5MP_BOARD_FIRE)
+void Ui::drawButtonHints(const char* a, const char* b, const char* c) {
+    // Fire buttons sit at about x = 65, 160 and 255 of the 320-pixel-wide screen.
+    const int w = (int)canvas_.width();
+    const int y = (int)canvas_.height() - rowH_;
+    const char* hints[3] = {a, b, c};
+    const int centers[3] = {w * 65 / 320, w / 2, w * 255 / 320};
+    canvas_.fillRect(0, y - 1, w, rowH_ + 1, kHeaderBg);
+    canvas_.setTextColor(kFg);
+    canvas_.setTextDatum(textdatum_t::top_center);
+    for (int i = 0; i < 3; ++i)
+        if (hints[i] && hints[i][0]) canvas_.drawString(hints[i], centers[i], y);
+    canvas_.setTextDatum(textdatum_t::top_left);
+}
+
+// Draw only what changed in each meter bar, straight to the display.
+void Ui::drawMetersDirect() {
+    stepMeters(engine_->status().state == PlaybackEngine::State::Playing);
+    auto& lcd = M5.Display;
+    lcd.startWrite();
+    for (int ch = 0; ch < 16; ++ch) {
+        const int bh = (int)(meter_[ch] * meterH_);
+        const int old = meterDrawn_[ch];
+        if (bh == old) continue;
+        const int x = 4 + ch * barW_ + 1;
+        const int bottom = meterY_ + meterH_;
+        if (bh > old)
+            lcd.fillRect(x, bottom - bh, barW_ - 2, bh - old, ch == 9 ? kWarn : kGood);
+        else
+            lcd.fillRect(x, bottom - old, barW_ - 2, old - bh, kBg);
+        meterDrawn_[ch] = bh;
+    }
+    lcd.endWrite();
+}
+#endif
+
 void Ui::drawBrowser() {
-    drawHeader(cwd_ == "/" ? "M5MIDIPlay" : cwd_.c_str());
+    drawHeader(cwd_ == "/" ? kAppName : cwd_.c_str());
     drawList((int)entries_.size(), sel_, top_, [this](int idx, int y, bool) {
         const Entry& e = entries_[idx];
         uint32_t color = kFg;
@@ -798,7 +890,7 @@ void Ui::drawBrowser() {
 #if defined(M5MP_BOARD_CARDPUTER_ADV)
     drawFooter("`: up | s: settings | h: help");
 #else
-    drawFooter("A/C: move | B: open | hold B: back");
+    drawButtonHints("up", "open (hold: back)", "down");
 #endif
 }
 
@@ -844,19 +936,22 @@ void Ui::drawPlayer() {
     const int infoLines = 2;
     const int meterH = std::max(10, h - y - infoLines * rowH_ - 4);
     const int barW = (w - 8) / 16;
-    volatile uint8_t* act = const_cast<volatile uint8_t*>(engine_->activity());
+    stepMeters(st.state == PlaybackEngine::State::Playing);
     for (int ch = 0; ch < 16; ++ch) {
-        const uint8_t v = act[ch];
-        if (v) {
-            act[ch] = 0;
-            if (v / 127.0f > meter_[ch]) meter_[ch] = v / 127.0f;
-        }
-        if (st.state == PlaybackEngine::State::Playing) meter_[ch] *= 0.85f;
         const int bh = (int)(meter_[ch] * meterH);
         const int x = 4 + ch * barW;
         canvas_.fillRect(x + 1, y + meterH - bh, barW - 2, bh, ch == 9 ? kWarn : kGood);
         canvas_.drawFastHLine(x + 1, y + meterH, barW - 2, kHeaderBg);
+#if defined(M5MP_BOARD_FIRE)
+        meterDrawn_[ch] = bh;
+#endif
     }
+#if defined(M5MP_BOARD_FIRE)
+    meterY_ = y;
+    meterH_ = meterH;
+    barW_ = barW;
+    meterLayoutValid_ = true;
+#endif
     y += meterH + 3;
 
     // Synth info
@@ -891,7 +986,7 @@ void Ui::drawSettings() {
 #if defined(M5MP_BOARD_CARDPUTER_ADV)
     drawFooter(", /: change | Enter: next | `: back");
 #else
-    drawFooter("A/C: move | B: change | hold B: back");
+    drawButtonHints("up", "change (hold: back)", "down");
 #endif
 }
 
@@ -931,7 +1026,7 @@ void Ui::drawBenchmark() {
 #if defined(M5MP_BOARD_CARDPUTER_ADV)
     drawFooter("Enter: run again | `: back");
 #else
-    drawFooter("B: run again | hold B: back");
+    drawButtonHints("", "run again (hold: back)", "");
 #endif
 }
 

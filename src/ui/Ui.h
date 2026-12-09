@@ -56,6 +56,12 @@ private:
     void drawBenchmark();
     void drawHelp();
     void drawFooter(const char* text);
+    void stepMeters(bool playing);
+#if defined(M5MP_BOARD_FIRE)
+    // Hints for the three buttons below the screen, each placed above its button.
+    void drawButtonHints(const char* a, const char* b, const char* c);
+    void drawMetersDirect();
+#endif
     void showMessage(const String& msg, uint32_t ms = 2500);
     void scheduleSave();
     void setNowPlayingEntry(bool on);
@@ -93,6 +99,17 @@ private:
     std::vector<String> sdBanks_;
 
     float meter_[16] = {};
+#if defined(M5MP_BOARD_FIRE)
+    // Player screen: between full redraws only the meters are drawn, straight to the display
+    // (the full canvas lives in PSRAM; redrawing it every frame slows the synth).
+    bool meterLayoutValid_ = false;
+    int meterY_ = 0, meterH_ = 0, barW_ = 0;
+    int meterDrawn_[16] = {};
+    uint32_t lastFullDraw_ = 0;
+    // A message box is drawn once when it appears and once when it goes, never every frame.
+    bool messageOnScreen_ = false;
+    int messageTop_ = 0;  // top edge of the box on screen
+#endif
     String message_;
     uint32_t messageUntil_ = 0;
 

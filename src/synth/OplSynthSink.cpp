@@ -7,12 +7,15 @@
 
 #include <new>
 
+#include "../app/InternalRam.h"
+
 namespace m5mp {
 
 OplSynthSink::~OplSynthSink() { end(); }
 
 // Out of memory inside libADLMIDI throws std::bad_alloc: report a failure instead of crashing.
 bool OplSynthSink::begin(uint32_t sampleRate, int emulator, const uint8_t* bank, size_t bankSize, int volumeModel) {
+    PreferInternalRam ram;  // the synth's working memory, read for every sample
     try {
         return beginImpl(sampleRate, emulator, bank, bankSize, volumeModel);
     } catch (const std::bad_alloc&) {
@@ -48,6 +51,7 @@ void OplSynthSink::end() {
 
 bool OplSynthSink::setEmulator(int emulator) {
     if (!dev_) return false;
+    PreferInternalRam ram;
     try {
         if (adl_switchEmulator(dev_, emulator) != 0) return false;
     } catch (const std::bad_alloc&) {
@@ -61,6 +65,7 @@ const char* OplSynthSink::emulatorName() const { return dev_ ? adl_chipEmulatorN
 
 bool OplSynthSink::loadBank(const uint8_t* bank, size_t size) {
     if (!dev_ || !bank || size == 0) return false;
+    PreferInternalRam ram;
     try {
         if (adl_openBankData(dev_, bank, (unsigned long)size) < 0) return false;
     } catch (const std::bad_alloc&) {

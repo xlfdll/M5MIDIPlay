@@ -10,6 +10,8 @@
 #include <Arduino.h>
 #include <esp_timer.h>
 
+#include "../app/InternalRam.h"
+
 namespace m5mp {
 
 namespace {
@@ -47,6 +49,7 @@ void SmfSequencer::ChannelChase::clear() {
 }
 
 SmfSequencer::LoadError SmfSequencer::load(SmfSource& src) {
+    PreferInternalRam ram;  // the read caches are used for every event
     try {
         LoadError e = loadImpl(src);
         if (e != LoadError::None) unload();

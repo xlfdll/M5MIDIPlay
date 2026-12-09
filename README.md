@@ -1,4 +1,4 @@
-# M5MIDIPlay
+# M5MIDIPlay (M5Stack MIDI Player)
 
 A Standard MIDI File player for **M5Stack Cardputer ADV** and **M5Stack Fire v1.0** that sounds
 like a 90s PC with a Sound Blaster 16: General MIDI rendered by an emulated Yamaha OPL3 FM
