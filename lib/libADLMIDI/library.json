@@ -1,0 +1,33 @@
+{
+  "name": "libADLMIDI",
+  "version": "1.6.3",
+  "description": "libADLMIDI (Wohlstand) trimmed for M5MIDIPlay: real-time API only, no embedded banks, Nuked/Nuked-Fast/DOSBox/Opal/ymfm emulators.",
+  "license": "GPL-3.0-or-later",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "includeDir": "include",
+    "srcDir": ".",
+    "srcFilter": [
+      "-<*>",
+      "+<src/*.cpp>",
+      "+<src/chips/*.cpp>",
+      "+<src/chips/dosbox/*.cpp>",
+      "+<src/chips/nuked/*.c>",
+      "+<src/chips/nuked_fast/*.c>",
+      "+<src/chips/nuked_cqm/*.c>",
+      "+<src/chips/opal/*.c>",
+      "+<src/chips/ymfm/*.cpp>",
+      "+<src/models/*.c>",
+      "+<src/wopl/*.c>"
+    ],
+    "flags": [
+      "-Isrc",
+      "-O2",
+      "-Wno-unused-variable",
+      "-Wno-unused-function",
+      "-Wno-missing-field-initializers"
+    ],
+    "unflags": ["-Os"]
+  }
+}
