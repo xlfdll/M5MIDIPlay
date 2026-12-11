@@ -6,7 +6,7 @@ chip. It can also drive an external **SAM2695** General MIDI synth (M5Stack Unit
 
 - OPL3 emulation by [libADLMIDI](https://github.com/Wohlstand/libADLMIDI) using the DOSBox
   OPL3 core. Nuked OPL3, ymfm and Opal are also supported; they are left out of the
-  Cardputer ADV build because they are too slow there (see [OPL3 cores](#opl3-cores))
+  Cardputer ADV and Fire builds because they are too slow there (see [OPL3 cores](#opl3-cores))
 - Default sound: **The Fat Man 2-op GM bank** (the patch set of the Windows 9x OPL3 FM
   driver, MIT licensed) with the Win9x volume model
 - More banks from the SD card (`/banks/*.wopl`)
@@ -72,7 +72,7 @@ bank formats (IBK, BNK, OP2, TMB, AIL, ...).
 | Setting | Notes |
 |---|---|
 | Output | OPL3 emulation (speaker / headphones) or external MIDI (SAM2695) |
-| OPL3 core | The emulator in use. The Cardputer ADV build has only DOSBox (see [OPL3 cores](#opl3-cores)). |
+| OPL3 core | The emulator in use. Both builds have only DOSBox (see [OPL3 cores](#opl3-cores)). |
 | FM bank | Built in: Win9x FM (Fat Man 2-op), Fat Man 4-op, DMXOPL3. Plus `/banks/*.wopl`. |
 | Volume model | How MIDI volume/velocity maps to OPL levels. *Win9x SB16* matches the Windows driver. |
 | Sample rate | 22050 / 32000 / 44100 / 49716 Hz. Lower is cheaper. |
@@ -123,18 +123,19 @@ tools/         build helpers (dist/ images)
 
 ### OPL3 cores
 
-CPU time per real time on the Cardputer ADV (ESP32-S3 at 240 MHz, 44.1 kHz, benchmark screen):
+CPU time per real time, from the benchmark screen. Cardputer ADV: ESP32-S3 at 240 MHz,
+44.1 kHz. Fire v1.0: ESP32 at 240 MHz.
 
-| Core | Load | In the Cardputer ADV build |
-|---|---|---|
-| DOSBox OPL3 | 65% | yes |
-| Opal | 128% | no |
-| ymfm OPL3 | 153% | no |
-| Nuked OPL3 Fast | 164% | no |
-| Nuked OPL3 1.8 | 212% | no |
+| Core | Cardputer ADV | Fire | In the builds |
+|---|---|---|---|
+| DOSBox OPL3 | 65% | 101% | yes |
+| Opal | 128% | 203% | no |
+| ymfm OPL3 | 153% | 230% | no |
+| Nuked OPL3 Fast | 164% | 302% | no |
+| Nuked OPL3 1.8 | 212% | 384% | no |
 
-Anything over 100% cannot play in real time. The Fire build still has all five cores until
-it has been measured the same way.
+Anything over 100% cannot play in real time. DOSBox on the Fire is right at the limit:
+if a dense song underruns ("xrun" on the player screen), lower the sample rate.
 
 Nuked and ymfm always run the chip at its native 49716 Hz, so a lower output sample rate
 doesn't help them. To build a core back in (for a faster board, or to compare), delete its
