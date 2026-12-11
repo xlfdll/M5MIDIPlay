@@ -44,6 +44,7 @@ constexpr uint32_t kDir = 0xF0D080u;
 constexpr uint32_t kMaxFileSize = 4 * 1024 * 1024;
 constexpr size_t kMaxEntries = 1000;
 constexpr uint32_t kFrameMs = 66;
+constexpr uint32_t kBatteryPollMs = 5000;
 #if defined(M5MP_BOARD_FIRE)
 constexpr uint32_t kFullRedrawMs = 1000;
 #endif
@@ -122,6 +123,7 @@ void Ui::begin(PlaybackEngine& engine, Settings& settings, bool sdOk, const Boot
     canvas_.setFont(font_);
     canvas_.setTextWrap(false);
     rowH_ = canvas_.fontHeight() + 2;
+    pollBattery();
 
     String start = settings.lastDir[0] ? String(settings.lastDir) : String("/");
     if (sdOk_ && start != "/" && !SD.exists(start)) start = "/";
@@ -158,6 +160,17 @@ void Ui::loop() {
     }
 
     const uint32_t now = millis();
+    if (now - batteryAt_ >= kBatteryPollMs) pollBattery();
+    // Outside the player screen the header shows the play time: redraw when it changes.
+    const bool timeInHeader = hasSong_ && screen_ != Screen::Player &&
+                              (st.state == PlaybackEngine::State::Playing ||
+                               st.state == PlaybackEngine::State::Paused ||
+                               st.state == PlaybackEngine::State::Loading);
+    const int32_t sec = timeInHeader ? (int32_t)(st.positionMs / 1000) : -1;
+    if (sec != headerSec_) {
+        headerSec_ = sec;
+        dirty_ = true;
+    }
     if (saveAt_ && now >= saveAt_) {
         saveAt_ = 0;
         settings_->save();
@@ -765,25 +778,80 @@ void Ui::draw() {
     canvas_.pushSprite(&M5.Display, 0, 0);
 }
 
+void Ui::pollBattery() {
+    batteryAt_ = millis();
+    int level = M5.Power.getBatteryLevel();  // negative: no battery or read error
+    level = level < 0 ? -1 : std::min(level, 100);
+    const bool charging = M5.Power.isCharging();  // always false where it cannot be read
+    if (level != batteryLevel_ || charging != charging_) {
+        batteryLevel_ = level;
+        charging_ = charging;
+        dirty_ = true;
+    }
+}
+
+// Battery icon and percentage, right-aligned at `right`; a bolt in front while charging.
+int Ui::drawBattery(int right, int y) {
+    if (batteryLevel_ < 0) return right;
+    const int level = batteryLevel_;
+    const uint32_t color = charging_ ? kGood : (level <= 15 ? kBad : (level <= 30 ? kWarn : kFg));
+    const String pct = String(level) + "%";
+    canvas_.setTextColor(color);
+    canvas_.setTextDatum(textdatum_t::top_right);
+    canvas_.drawString(pct, right, y);
+    canvas_.setTextDatum(textdatum_t::top_left);
+
+    const int ih = std::max(7, rowH_ - 6);  // body height
+    const int iw = ih * 2;
+    const int nub = 2;
+    const int iy = y + (rowH_ - 2 - ih) / 2;
+    const int bx = right - canvas_.textWidth(pct) - 3 - nub - iw;
+    canvas_.drawRect(bx, iy, iw, ih, color);
+    canvas_.fillRect(bx + iw, iy + ih / 4, nub, ih - 2 * (ih / 4), color);
+    const int fill = (iw - 4) * level / 100;
+    if (fill > 0) canvas_.fillRect(bx + 2, iy + 2, fill, ih - 4, color);
+    int left = bx;
+
+    if (charging_) {
+        const int bw = ih * 3 / 5 + 1;
+        const int lx = bx - 2 - bw;
+        const int mid = iy + ih / 2;
+        canvas_.fillTriangle(lx + bw - 1, iy, lx, mid + 1, lx + bw / 2, mid + 1, kWarn);
+        canvas_.fillTriangle(lx + bw / 2, mid - 1, lx + bw - 1, mid - 1, lx, iy + ih - 1, kWarn);
+        left = lx;
+    }
+    return left;
+}
+
+// Title on the left. On the right: battery, and outside the player screen (which shows the
+// time in large type) the play state and time in front of it.
 void Ui::drawHeader(const char* title) {
     const int w = (int)canvas_.width();
     canvas_.fillRect(0, 0, w, rowH_ + 2, kHeaderBg);
+
+    int right = drawBattery(w - 3, 1);
+    if (screen_ != Screen::Player && hasSong_) {
+        const PlaybackEngine::Status st = engine_->status();
+        const char* icon = nullptr;
+        if (st.state == PlaybackEngine::State::Playing) icon = ">";
+        if (st.state == PlaybackEngine::State::Paused) icon = "||";
+        if (st.state == PlaybackEngine::State::Loading) icon = "...";
+        if (icon) {
+            const String s = String(icon) + " " + fmtTime(st.positionMs);
+            const int x = right < w - 3 ? right - 8 : w - 3;
+            canvas_.setTextColor(kAccent);
+            canvas_.setTextDatum(textdatum_t::top_right);
+            canvas_.drawString(s, x, 1);
+            canvas_.setTextDatum(textdatum_t::top_left);
+            right = x - canvas_.textWidth(s);
+        }
+    }
+
+    // Keep a long title (a deep folder path) from running under the right side.
+    canvas_.setClipRect(0, 0, std::max(0, right - 4), rowH_ + 2);
     canvas_.setTextColor(kFg);
     canvas_.drawString(title, 3, 1);
-
-    // Playback indicator on the right
-    const PlaybackEngine::Status st = engine_->status();
-    const char* icon = nullptr;
-    if (st.state == PlaybackEngine::State::Playing) icon = ">";
-    if (st.state == PlaybackEngine::State::Paused) icon = "||";
-    if (st.state == PlaybackEngine::State::Loading) icon = "...";
-    if (icon && hasSong_) {
-        String s = String(icon) + " " + fmtTime(st.positionMs);
-        canvas_.setTextColor(kAccent);
-        canvas_.setTextDatum(textdatum_t::top_right);
-        canvas_.drawString(s, w - 3, 1);
-        canvas_.setTextDatum(textdatum_t::top_left);
-    }
+    canvas_.clearClipRect();
 }
 
 void Ui::drawList(int count, int selected, int& top, const std::function<void(int, int, bool)>& drawRow) {
@@ -926,6 +994,19 @@ void Ui::drawPlayer() {
     canvas_.setTextColor(kAccent);
     String t = fmtTime(st.positionMs) + " / " + fmtTime(st.lengthMs);
     canvas_.drawString(t, 4, y);
+    // Play / pause icon at the right end of the time line, lined up with the progress bar.
+    const int fh = canvas_.fontHeight();
+    const int ih = fh * 3 / 5;
+    const int iy = y + (fh - ih) / 2;
+    const int iw = ih * 4 / 5;
+    const int ix = w - 4 - iw;
+    if (st.state == PlaybackEngine::State::Playing) {
+        canvas_.fillTriangle(ix, iy, ix, iy + ih - 1, ix + iw, iy + ih / 2, kAccent);
+    } else if (st.state == PlaybackEngine::State::Paused) {
+        const int bar = std::max(2, iw / 3);
+        canvas_.fillRect(ix, iy, bar, ih, kAccent);
+        canvas_.fillRect(ix + iw - bar, iy, bar, ih, kAccent);
+    }
     y += canvas_.fontHeight() + 2;
     canvas_.setFont(font_);
     canvas_.drawRect(4, y, w - 8, 6, kDim);
