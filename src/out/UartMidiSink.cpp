@@ -2,7 +2,34 @@
 // SPDX-FileCopyrightText: 2026 Xlfdll Workstation
 #include "UartMidiSink.h"
 
+#include <Arduino.h>
+
 namespace m5mp {
+
+namespace {
+
+// A synth may ignore messages while it resets; leave it this long before the next one.
+constexpr uint32_t kResetSettleMs = 50;
+
+// GM System On/Off, GS Reset (and GS system mode set), XG System On. These put the synth's
+// master volume back to full. body excludes the leading 0xF0.
+bool isResetSysEx(const uint8_t* b, size_t len) {
+    if (len >= 4 && b[0] == 0x7E && b[2] == 0x09 && b[3] >= 0x01 && b[3] <= 0x03) return true;
+    if (len >= 8 && b[0] == 0x41 && b[2] == 0x42 && b[3] == 0x12 && b[4] == 0x40 && b[5] == 0x00 &&
+        b[6] == 0x7F)
+        return true;
+    if (len >= 7 && b[0] == 0x43 && (b[1] & 0xF0) == 0x10 && b[2] == 0x4C && b[3] == 0x00 && b[4] == 0x00 &&
+        b[5] == 0x7E && b[6] == 0x00)
+        return true;
+    return false;
+}
+
+// Universal real-time Master Volume: 7F <dev> 04 01 <lsb> <msb> F7.
+bool isMasterVolumeSysEx(const uint8_t* b, size_t len) {
+    return len >= 6 && b[0] == 0x7F && b[2] == 0x04 && b[3] == 0x01;
+}
+
+}  // namespace
 
 bool UartMidiSink::begin(int txPin) {
     end();
@@ -41,9 +68,21 @@ void UartMidiSink::shortMessage(uint8_t status, uint8_t d1, uint8_t d2) {
 
 void UartMidiSink::sysEx(const uint8_t* body, size_t len) {
     if (!started_) return;
+    if (isMasterVolumeSysEx(body, len)) {
+        // Send the song's master volume scaled by the player's volume instead.
+        songMaster_ = (uint16_t)((body[4] & 0x7F) | ((body[5] & 0x7F) << 7));
+        sendMasterVolume();
+        return;
+    }
     write(0xF0);
     serial_.write(body, len);
     runningStatus_ = 0;  // system messages cancel running status
+    if (isResetSysEx(body, len)) {
+        // The song reset the synth, and with it the master volume: apply the player's again.
+        songMaster_ = 16383;
+        settleAfterReset();
+        sendMasterVolume();
+    }
 }
 
 void UartMidiSink::rawBytes(const uint8_t* data, size_t len) {
@@ -65,18 +104,28 @@ void UartMidiSink::resetState() {
     if (!started_) return;
     allNotesOff();
     static const uint8_t kGmOn[] = {0x7E, 0x7F, 0x09, 0x01, 0xF7};
-    sysEx(kGmOn, sizeof(kGmOn));
+    sysEx(kGmOn, sizeof(kGmOn));  // also waits for the synth and re-sends the master volume
     for (uint8_t ch = 0; ch < 16; ++ch) shortMessage(0xB0 | ch, 121, 0);  // reset controllers
-    setVolume(volume_);  // GM System On may reset the master volume
 }
 
 void UartMidiSink::setVolume(uint8_t volume) {
     volume_ = volume;
+    sendMasterVolume();
+}
+
+void UartMidiSink::sendMasterVolume() {
     if (!started_) return;
     // Universal real-time master volume, 14-bit.
-    uint16_t v = (uint16_t)((uint32_t)volume * 16383 / 255);
-    const uint8_t msg[] = {0x7F, 0x7F, 0x04, 0x01, (uint8_t)(v & 0x7F), (uint8_t)(v >> 7), 0xF7};
-    sysEx(msg, sizeof(msg));
+    const uint16_t v = (uint16_t)((uint32_t)songMaster_ * volume_ / 255);
+    const uint8_t msg[] = {0xF0, 0x7F, 0x7F, 0x04, 0x01, (uint8_t)(v & 0x7F), (uint8_t)(v >> 7), 0xF7};
+    serial_.write(msg, sizeof(msg));
+    runningStatus_ = 0;
+}
+
+// Wait until the reset has left the UART, then give the synth time to carry it out.
+void UartMidiSink::settleAfterReset() {
+    serial_.flush();
+    delay(kResetSettleMs);
 }
 
 }  // namespace m5mp
