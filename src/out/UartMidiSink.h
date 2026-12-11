@@ -30,11 +30,15 @@ public:
 private:
     void write(uint8_t b);
     void writeStatus(uint8_t status);
+    void sendMasterVolume();
+    void settleAfterReset();
 
     HardwareSerial& serial_;
     bool started_ = false;
     uint8_t runningStatus_ = 0;
     uint8_t volume_ = 255;
+    // Master volume the song asked for (universal SysEx, 14-bit); the player's volume scales it.
+    uint16_t songMaster_ = 16383;
 };
 
 }  // namespace m5mp
