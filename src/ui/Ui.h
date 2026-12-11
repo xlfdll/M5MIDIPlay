@@ -49,6 +49,8 @@ private:
     void handle(Action a);
     void draw();
     void drawHeader(const char* title);
+    int drawBattery(int right, int y);  // returns the left edge of what it drew
+    void pollBattery();
     void drawList(int count, int selected, int& top, const std::function<void(int, int, bool)>& drawRow);
     void drawBrowser();
     void drawPlayer();
@@ -82,6 +84,13 @@ private:
     uint32_t lastDraw_ = 0;
     uint32_t lastStatusSerial_ = 0;
     uint32_t saveAt_ = 0;
+
+    // Battery, read every few seconds (an I2C read of the power chip on the Fire).
+    int batteryLevel_ = -1;  // 0-100, -1 = unknown
+    bool charging_ = false;
+    uint32_t batteryAt_ = 0;
+    // Header play time shown outside the player screen, to redraw when the second changes.
+    int32_t headerSec_ = -1;
 
     String cwd_ = "/";
     std::vector<Entry> entries_;
